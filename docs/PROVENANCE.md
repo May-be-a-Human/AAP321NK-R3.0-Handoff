@@ -19,7 +19,7 @@ hardening/LED fixes described in the README.
 | `stock/handoff.sh` | `9dac9d90d46759fa39723b746fdc3b56` | the stock hook (slot-agnostic; calls `idu_guard`) |
 | `stock/rootkeep.sh` | `800e2291fd249650fcecce87ff36f50f` | stock root/SSH keeper; password read from `/configs/rootkeep.pw` (no baked default) |
 | `stock/install.sh`, `stock/fire-once.sh`, `stock/verify.sh`, `stock/uninstall.sh` | — | stock-side install/test/verify/uninstall helpers; for `AAP321NK_R_3.0` the installer accepts only slot A, validates the stock `mtd18`/`mtd19` layout, and checks the DTB's `ubi.mtd=rootfs` token |
-| `mainline/handoff-ack`, `mainline/install.sh`, `mainline/uninstall.sh` | — | ack writer and installer |
+| `mainline/handoff-ack`, `mainline/install.sh`, `mainline/uninstall.sh` | — | ack writer and installer (ack writer is baked into Release `v1.1`+ images; the installer remains for previous builds and optional per-unit identity) |
 | `tools/*` | — | kernel extractor, splicer, DTB checker/patcher, console client, WiFi BDF fix |
 
 The QSEE analysis (service table at file offset `0x86b2c`, handler `0x4ac26ef8`, the one-shot flag
@@ -40,7 +40,10 @@ images, no vendor config volumes, no per-unit identity/backup files.
 
 * OpenWrt (GPL-2.0) — the mainline side is an OpenWrt build for this board; the port's DTS is
   derived from the vendor's device tree in the usual OpenWrt way.  Verified on `AAP321NK_R_3.0`
-  with mainline OpenWrt 6.18.52 (`r0-106ddcc`) extracted from slot A.
+  with mainline OpenWrt 6.18.52 (latest Release `v1.1`, `r0-ee41c9d`; originally verified with
+  `r0-106ddcc`) extracted from slot A. Release `v1.1`+ includes the baked-in `S00handoff-ack`
+  service and the automatic first-boot `S09aap321nk-wifi-bdf` vendor BDF installer; earlier builds
+  use `mainline/install.sh` and `tools/wifi-bdf-fix.sh` manually.
 * `tools/splice-pty.py` needs [pyelftools](https://github.com/eliben/pyelftools) (public domain /
   UPL) to run.
 * U-Boot 2016.01 is referenced only as behaviour (how it calls `0x0200010F`, what it puts in the

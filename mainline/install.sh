@@ -6,6 +6,12 @@
 #   scp -O -r mainline root@<unit-ip>:/tmp/
 #   ssh root@<unit-ip> 'sh /tmp/mainline/install.sh /tmp'
 #
+# Release v1.1+ (r0-ee41c9d+) images already bake in S00handoff-ack and install the vendor WiFi
+# BDFs automatically at first boot (S09aap321nk-wifi-bdf). On those images this script is
+# OPTIONAL and only needed to install/refresh a per-unit identity; no manual wifi-bdf-fix.sh or
+# extra reboot is required. On previous builds (pre-v1.1, e.g. r0-106ddcc), run this script to
+# install the ack service, then run tools/wifi-bdf-fix.sh on mainline and reboot for the BDFs.
+#
 # This half does not flash or write mtd18/mtd19 (or any rootfs slot). It installs the ack
 # service into the mainline overlay, locates the uniquely named "cfg" partition (mtd15) only
 # to read the ack counter, and optionally installs the per-unit ODCPE identity.
@@ -68,5 +74,7 @@ fi
 sync
 echo
 echo "mainline half installed.  Back in stock: rm /configs/handoff.off to arm the hand-off."
-echo "WiFi BDF fix after first mainline boot: enable both radios if disabled, run"
-echo "tools/wifi-bdf-fix.sh on this unit, then reboot (see docs/WIFI-POWER-FIX.md)."
+echo "Release v1.1+ (r0-ee41c9d+): baked-in S00handoff-ack and automatic S09 WiFi BDF install;"
+echo "  verify only (see README: First-boot WiFi and handoff ack: two methods)."
+echo "Previous builds (pre-v1.1): enable both radios if disabled, run tools/wifi-bdf-fix.sh"
+echo "  on this unit, then reboot (see docs/WIFI-POWER-FIX.md)."

@@ -175,30 +175,68 @@ to arming until a manual fire works.
 
 ## Phase 3 — mainline half (do this in the same mainline session)
 
-The mainline root is a different filesystem, so copy the mainline half again (use the mainline
-address for `$UNIT` if it differs from stock):
+The mainline root is a different filesystem, so use the mainline address for `$UNIT` if it
+differs from stock. Choose the method matching the flashed
+[May-be-a-Human/Nokia-AAP321NK](https://github.com/May-be-a-Human/Nokia-AAP321NK) build.
+
+### Method A — Release v1.1 and later (`r0-ee41c9d`+): automatic, verify only
+
+`/etc/init.d/handoff-ack` (`S00`) is baked into the image and `S09aap321nk-wifi-bdf` installs the
+vendor WiFi board files from Stock's read-only `wifi_fw` volume before `ath11k` loads. **No
+`mainline/install.sh` and no `tools/wifi-bdf-fix.sh` + reboot are needed.** Verify on mainline:
+
+```sh
+ssh "$UNIT" 'dmesg | grep -E "handoff-ack|aap321nk-wifi-bdf|aap321nk-wifi-init"'
+ssh "$UNIT" 'ls -l /etc/aap321nk-wifi-bdf.done /etc/aap321nk-wifi-defaults-done'
+ssh "$UNIT" 'ls -l /lib/firmware/ath11k/IPQ5018/hw1.0/board.bin \
+  /lib/firmware/ath11k/QCN6122/hw1.0/board.bin'
+ssh "$UNIT" 'ls /lib/firmware/ath11k/IPQ5018/hw1.0/board-2.bin \
+  /lib/firmware/ath11k/QCN6122/hw1.0/board-2.bin 2>&1'
+ssh "$UNIT" 'iwinfo phy0-ap0 info | grep -E "ESSID|Mode|Tx-Power"; \
+  iwinfo phy1-ap0 info | grep -E "ESSID|Mode|Tx-Power"'
+```
+
+Expect `handoff-ack: bumped to <n>`, `aap321nk-wifi-bdf: vendor BDFs installed`, both `.done`
+markers, both `board.bin` files present, both `board-2.bin` paths reporting `No such file or
+directory`, and both radios up with the image's first-boot defaults (2.4 GHz `HE20`, configured
+25 dBm; 5 GHz `HE80`, configured 30 dBm). Confirm BDF activation from the board files, not the
+2.4 GHz number alone. `mainline/install.sh` remains optional only for installing/refreshing a
+per-unit `identity/odcpe.conf`; it is not required for the ack. Full verification and fallback:
+**[README — two methods](README.md#first-boot-wifi-and-handoff-ack-two-methods)**.
+
+### Method B — Previous builds (pre-v1.1, e.g. `r0-106ddcc`): manual
+
+Copy the mainline half again and run its installer if the image does not already provide
+`/etc/init.d/handoff-ack` (`S00`):
 
 ```sh
 scp -O -r mainline "$UNIT":/tmp/
 ssh "$UNIT" 'sh /tmp/mainline/install.sh /tmp'
 ```
 
-It installs `/etc/init.d/handoff-ack` + `S00` symlink, runs it once, and prints the counter it
-read back:
+It installs `/etc/init.d/handoff-ack` + `S00` symlink into the persistent overlay, runs it once,
+and prints the counter it read back:
 
 ```
 handoff-ack: bumped to 1
   handoff.ack = 1
 ```
 
-`/etc` here is the persistent overlay, so the service survives every future boot.  Each mainline
-boot bumps `/configs/handoff.ack`; that bump is the only proof the stock hook accepts.
+Each mainline boot bumps `/configs/handoff.ack`; that bump is the only proof the stock hook
+accepts.
 
-**WiFi BDF fix after first boot:** builds from
-[May-be-a-Human/Nokia-AAP321NK](https://github.com/May-be-a-Human/Nokia-AAP321NK) use generic
-upstream WiFi board files that clamp TX power/range. After first boot into mainline OpenWrt,
-enable both radios in LuCI or `uci` if disabled, run `tools/wifi-bdf-fix.sh` on the mainline side,
-and reboot. Full commands and verification: **[docs/WIFI-POWER-FIX.md](docs/WIFI-POWER-FIX.md)**.
+Previous builds also ship generic upstream WiFi board files that clamp TX power/range. After
+first boot into mainline OpenWrt, enable both radios in LuCI or `uci` if disabled, run
+`tools/wifi-bdf-fix.sh` on the mainline side, and reboot (required; `wifi reload` is not enough):
+
+```sh
+UNIT=root@<unit-ip>                    # mainline OpenWrt address
+scp -O tools/wifi-bdf-fix.sh "$UNIT":/tmp/
+ssh "$UNIT" 'sh /tmp/wifi-bdf-fix.sh'  # reads Stock mtd19 wifi_fw only; installs vendor BDFs
+ssh "$UNIT" 'reboot'
+```
+
+Full manual commands, rollback, and 160 MHz notes: **[docs/WIFI-POWER-FIX.md](docs/WIFI-POWER-FIX.md)**.
 
 ---
 
@@ -214,8 +252,9 @@ cp identity/odcpe.local.conf.example identity/odcpe.conf   # gitignored
 $EDITOR identity/odcpe.conf                                # fill in the matched set on your host
 ```
 
-`mainline/install.sh` copies it to `/etc/odcpe/odcpe.local.conf` when it sees it.  The scripts
-read the identity from the first of:
+If you run `mainline/install.sh` (required for the ack on previous builds; optional on Release
+v1.1+ for identity only), it copies the identity to `/etc/odcpe/odcpe.local.conf` when it sees
+it.  The scripts read the identity from the first of:
 
 | # | path | notes |
 |---|---|---|

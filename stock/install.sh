@@ -240,5 +240,7 @@ md5sum "$K"/idu_tool "$K"/idu_guard "$K"/owrt_Image "$K"/owrt_mem.dtb "$K"/desc_
 echo
 echo "Next:"
 echo "  * phase 1 test ..... sh $SRC/stock/fire-once.sh"
-echo "  * then in MAINLINE . sh $SRC/mainline/install.sh $SRC"
+echo "  * then in MAINLINE (Release v1.1+: verify only; previous builds: ack + BDF)"
+echo "      v1.1+ (r0-ee41c9d+): automatic S00handoff-ack + S09 WiFi BDF - see README two methods"
+echo "      pre-v1.1: sh $SRC/mainline/install.sh $SRC && tools/wifi-bdf-fix.sh + reboot"
 echo "  * then arm ......... rm $C/handoff.off"

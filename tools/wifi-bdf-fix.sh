@@ -1,6 +1,9 @@
 #!/bin/sh
 # wifi-bdf-fix.sh - restore full WiFi TX power on the AAP321NK after the OpenWrt install.
 #
+# NOTE: Release v1.1 and later (r0-ee41c9d+) install the vendor BDFs automatically on the first
+# mainline boot (S09aap321nk-wifi-bdf). This manual script is for previous builds / fallback.
+#
 # SYMPTOM this fixes
 #   WiFi signal is far weaker than stock ("almost dead"). iwinfo reports 22 dBm on 5 GHz
 #   (and 27 dBm on 2.4 GHz) no matter what 'txpower' is set to - setting 30 is accepted and
@@ -48,11 +51,12 @@ ubi_of_mtd() {
 	return 1
 }
 
-BLOCK=""; ATTACHED=0; MOUNTED=0
+D=""; V=""; BLOCK=""; CREATED=0; ATTACHED=0; MOUNTED=0
 cleanup() {
 	[ "$MOUNTED" = 1 ] && umount "$MP" 2>/dev/null
-	[ -n "$BLOCK" ] && ubiblock --remove "/dev/ubiblock$BLOCK" 2>/dev/null
-	[ "$ATTACHED" = 1 ] && ubidetach -d "$D" 2>/dev/null
+	# ubiblock create/remove both take the UBI volume node (/dev/ubiX_Y), not /dev/ubiblockX_Y.
+	[ "$CREATED" = 1 ] && [ -n "$BLOCK" ] && ubiblock --remove "/dev/ubi$BLOCK" 2>/dev/null
+	[ "$ATTACHED" = 1 ] && [ -n "$D" ] && ubidetach -d "$D" 2>/dev/null
 	return 0
 }
 
@@ -78,7 +82,6 @@ off=${off:-0x0}; size=${size:-0x0}; esz=${esz:-0x0}
 	[ "$((esz))" -eq "$((0x20000))" ] || die "mtd19 geometry mismatch
        expected offset=0xb9c0000 size=0x6400000 erasesize=0x20000
        got offset=$off size=$size erasesize=$esz - refusing to attach"
-D=""
 if D=$(ubi_of_mtd "$M"); then
 	say "   mtd$M is already attached as ubi$D (using it read-only)"
 else
@@ -87,7 +90,6 @@ else
 	ATTACHED=1
 	say "   mtd$M -> ubi$D (attached read-only; will detach on exit)"
 fi
-V=""
 for v in /sys/class/ubi/ubi${D}_*; do
 	[ -r "$v/name" ] || continue
 	[ "$(cat "$v/name")" = "wifi_fw" ] && { V=${v##*_}; break; }
@@ -99,15 +101,18 @@ say "   found volume 'wifi_fw' = ubi${D}_${V}"
 
 mkdir -p "$MP"
 # static volume -> ubiblock+squashfs; fall back to ubifs for a dynamic volume
-if ubiblock --create "/dev/ubi${D}_${V}" >/dev/null 2>&1 &&
-   mount -t squashfs -o ro "/dev/ubiblock${D}_${V}" "$MP" 2>/dev/null; then
-	BLOCK="${D}_${V}"; MOUNTED=1
+BLOCK="${D}_${V}"
+if ubiblock --create "/dev/ubi${BLOCK}" >/dev/null 2>&1; then
+	CREATED=1
+fi
+if mount -t squashfs -o ro "/dev/ubiblock${BLOCK}" "$MP" 2>/dev/null; then
+	MOUNTED=1
 	ok "mounted (squashfs)"
-elif mount -t ubifs -o ro "ubi${D}_${V}" "$MP" 2>/dev/null; then
+elif mount -t ubifs -o ro "ubi${BLOCK}" "$MP" 2>/dev/null; then
 	MOUNTED=1
 	ok "mounted (ubifs)"
 else
-	die "could not mount ubi${D}_${V}"
+	die "could not mount ubi${BLOCK}"
 fi
 
 # ---- 2. locate the vendor board files ----------------------------------------

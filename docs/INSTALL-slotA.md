@@ -264,10 +264,55 @@ Watch for these failure signatures:
 
 ---
 
-## 5 — Mainline half (the ack writer) — in the same mainline session
+## 5 — Mainline half (handoff ack + WiFi BDF) — in the same mainline session
+
+Choose the method matching the flashed
+[May-be-a-Human/Nokia-AAP321NK](https://github.com/May-be-a-Human/Nokia-AAP321NK) build. Use the
+mainline endpoint for `$UNIT` if it differs from the stock address. Both methods only read Stock
+OS (`mtd19`); **never write `mtd19`.**
+
+### Method A — Release v1.1 and later (`r0-ee41c9d`+): automatic, verify only
+
+No manual ack install and no manual BDF copy/reboot are required:
+
+* `/etc/init.d/handoff-ack` (`S00`) is baked into the image; every mainline boot bumps
+  `/configs/handoff.ack`, the only proof the stock hook accepts to re-arm.
+* `S09aap321nk-wifi-bdf` installs both vendor `board.bin` files from Stock's read-only `wifi_fw`
+  volume before `ath11k_ahb` probes, verifies their MD5s, removes both generic `board-2.bin`
+  files, and writes `/etc/aap321nk-wifi-bdf.done`.
+* `S98aap321nk-wifi-init` applies the image's first-boot wireless defaults and writes
+  `/etc/aap321nk-wifi-defaults-done`.
+* `mainline/install.sh` is **not** required for the ack on this image; it is optional only for
+  installing/refreshing a per-unit `identity/odcpe.conf` (see §5.1).
+
+Verify on mainline:
 
 ```sh
-# use the mainline endpoint for $UNIT if it differs from the stock address
+ssh "$UNIT" 'dmesg | grep -E "handoff-ack|aap321nk-wifi-bdf|aap321nk-wifi-init"'
+ssh "$UNIT" 'ls -l /etc/aap321nk-wifi-bdf.done /etc/aap321nk-wifi-defaults-done'
+ssh "$UNIT" 'ls -l /lib/firmware/ath11k/IPQ5018/hw1.0/board.bin \
+  /lib/firmware/ath11k/QCN6122/hw1.0/board.bin'
+ssh "$UNIT" 'ls /lib/firmware/ath11k/IPQ5018/hw1.0/board-2.bin \
+  /lib/firmware/ath11k/QCN6122/hw1.0/board-2.bin 2>&1'
+ssh "$UNIT" 'iwinfo phy0-ap0 info | grep -E "ESSID|Mode|Tx-Power"; \
+  iwinfo phy1-ap0 info | grep -E "ESSID|Mode|Tx-Power"'
+```
+
+Expect `handoff-ack: bumped to <n>`, `aap321nk-wifi-bdf: vendor BDFs installed`, both `.done`
+markers, both `board.bin` files present, both `board-2.bin` paths reporting `No such file or
+directory`, and both radios up with the image's first-boot defaults (2.4 GHz `HE20`, configured
+25 dBm; 5 GHz `HE80`, configured 30 dBm). Confirm BDF activation from the board files, not the
+2.4 GHz number alone. A healthy first boot has no `/etc/aap321nk-wifi-rebooted` marker. If
+`wifi_fw` is missing/damaged or staging fails, the script leaves the generic `board-2.bin` in
+place, does not write the marker, logs the reason, and retries on the next boot; the unit still
+boots with weaker generic WiFi limits. Full details and fallback:
+**[README — two methods](../README.md#first-boot-wifi-and-handoff-ack-two-methods)**.
+
+### Method B — Previous builds (pre-v1.1, e.g. `r0-106ddcc`): manual
+
+Install/refresh the ack writer if `/etc/init.d/handoff-ack` is not already present:
+
+```sh
 scp -O -r mainline "$UNIT":/tmp/
 ssh "$UNIT" 'sh /tmp/mainline/install.sh /tmp'
 #   -> handoff-ack: bumped to 1 ;  handoff.ack = 1
@@ -276,19 +321,18 @@ ssh "$UNIT" 'sh /tmp/mainline/install.sh /tmp'
 Installs `/etc/init.d/handoff-ack` (S00) into the persistent overlay; every mainline boot bumps
 `/configs/handoff.ack`, which is the only proof the stock hook accepts to re-arm.
 
-### WiFi BDF fix after first mainline boot
-
-Builds from [May-be-a-Human/Nokia-AAP321NK](https://github.com/May-be-a-Human/Nokia-AAP321NK)
-ship generic upstream WiFi board files that clamp range/TX power. After this first mainline boot:
+Previous builds also ship generic upstream WiFi board files that clamp range/TX power. After
+this first mainline boot, enable both radios in LuCI or `uci` if disabled, then run the manual
+BDF fix and reboot:
 
 ```sh
 UNIT=root@<unit-ip>                    # mainline OpenWrt address
 scp -O tools/wifi-bdf-fix.sh "$UNIT":/tmp/
-ssh "$UNIT" 'sh /tmp/wifi-bdf-fix.sh'  # restores vendor board files from stock wifi_fw
+ssh "$UNIT" 'sh /tmp/wifi-bdf-fix.sh'  # reads Stock mtd19 wifi_fw only; installs vendor BDFs
 ssh "$UNIT" 'reboot'                   # required: board files load at radio probe
 ```
 
-If either radio is disabled on a fresh image, enable both first in LuCI or with `uci`:
+Enable both radios first if needed:
 
 ```sh
 ssh "$UNIT" 'uci set wireless.radio0.disabled=0; uci set wireless.default_radio0.disabled=0;
@@ -296,8 +340,11 @@ uci set wireless.radio1.disabled=0; uci set wireless.default_radio1.disabled=0;
 uci commit wireless; wifi reload'
 ```
 
-After reboot, verify `iwinfo phy0-ap0 info` and `iwinfo phy1-ap0 info` both report **30 dBm**.
-Full details, rollback, and 160 MHz notes: **[WIFI-POWER-FIX.md](WIFI-POWER-FIX.md)**.
+Do not skip the reboot; `wifi reload` alone is not enough. After reboot, verify
+`iwinfo phy0-ap0 info` and `iwinfo phy1-ap0 info` report the full vendor TX power (**30 dBm**
+capability; generic upstream BDF clamped 5 GHz to 22 dBm and 2.4 GHz to 27 dBm). Full manual
+details, rollback, and 160 MHz notes: **[WIFI-POWER-FIX.md](WIFI-POWER-FIX.md)**. On Release
+v1.1+, the manual script is a fallback only.
 
 ---
 

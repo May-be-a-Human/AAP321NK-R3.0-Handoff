@@ -11,7 +11,10 @@
 > - ⛔ **Before every update/upgrade:** verify the partition **names, MTD numbers, labels, and sizes/space**; if you cannot confirm them **100%**, **pause/abort** before writing. **STRICTLY DO NOT OVERWRITE `mtd19` (Stock OS: Nokia/Airtel/OpenWrt SNAPSHOT 19.x) while upgrading.** Available mainline OpenWrt builds: [May-be-a-Human/Nokia-AAP321NK](https://github.com/May-be-a-Human/Nokia-AAP321NK).
 > - 🛟 **Already overwritten `mtd19` (Stock OS) or stuck in a bootloop?** Stop all partition writes and follow the dedicated recovery method: **[May-be-a-Human/AAP321NK-R3.0-Recovery](https://github.com/May-be-a-Human/AAP321NK-R3.0-Recovery)**.
 > - 🛠 **Flashing OpenWrt:** flash the matching factory image into **`mtd18` (slot A) only** using the **[`AAP321NK_R_3.0` flash runbook](docs/INSTALL-slotA.md#1--flash-openwrt-into-slot-a-mtd18-only)**. Never flash `/dev/mtd19` (Stock OS), and never flash from mainline `sysupgrade`.
-> - 📶 **After first boot into mainline OpenWrt from a [May-be-a-Human/Nokia-AAP321NK](https://github.com/May-be-a-Human/Nokia-AAP321NK) build:** enable both radios if needed, then run the **WiFi BDF fix** (`tools/wifi-bdf-fix.sh`) on the mainline side and reboot to restore the router's WiFi board files and full TX power. See [WiFi BDF fix](#wifi-bdf-fix-after-first-boot) and [docs/WIFI-POWER-FIX.md](docs/WIFI-POWER-FIX.md).
+> - 📶 **After first boot into mainline OpenWrt from a [May-be-a-Human/Nokia-AAP321NK](https://github.com/May-be-a-Human/Nokia-AAP321NK) build:**
+>   - **Release v1.1 and later (`r0-ee41c9d`+): automatic.** The image installs the vendor WiFi board files at first boot (`S09aap321nk-wifi-bdf`) and bakes in `S00handoff-ack`; no manual BDF copy/extra reboot and no `mainline/install.sh` are needed for the ack — just verify.
+>   - **Previous builds (pre-v1.1, e.g. `r0-106ddcc`): manual.** Run `tools/wifi-bdf-fix.sh` on the mainline side and reboot, and install the ack service with `mainline/install.sh`.
+>   See [First-boot WiFi and handoff ack: two methods](#first-boot-wifi-and-handoff-ack-two-methods) and [docs/WIFI-POWER-FIX.md](docs/WIFI-POWER-FIX.md).
 >
 > **Scope:** this README covers only `AAP321NK_R_3.0`: **`mtd19` is always Stock OS and `mtd18` is the mainline OpenWrt slot.** If `/proc/mtd` does not match the table below, stop and do not write anything. Full table below in [Partition layout and labels](#partition-layout-and-labels); mandatory update/upgrade checks are in [Mandatory preflight before any update or upgrade](#mandatory-preflight-before-any-update-or-upgrade).
 
@@ -152,18 +155,27 @@ done
 flash; check the partition map again and ask for confirmation first.
 
 > [!NOTE]
-> **WiFi after first boot with builds from [May-be-a-Human/Nokia-AAP321NK](https://github.com/May-be-a-Human/Nokia-AAP321NK):**
-> on the first mainline boot, enable both radios in LuCI/`uci` if they are disabled, then run the
-> WiFi BDF fix on the unit and reboot. The image's generic upstream BDF files clamp WiFi range/TX
-> power; the fix restores the vendor board files from the stock `wifi_fw` volume (30 dBm on both
-> radios). Commands and verification: [WiFi BDF fix after first boot](#wifi-bdf-fix-after-first-boot).
+> **WiFi and handoff ack after first boot with builds from [May-be-a-Human/Nokia-AAP321NK](https://github.com/May-be-a-Human/Nokia-AAP321NK):**
+> * **Release v1.1 and later (`r0-ee41c9d`+): automatic.** The image installs the vendor WiFi board
+>   files at first boot (`S09aap321nk-wifi-bdf`) before `ath11k` loads, and bakes in
+>   `S00handoff-ack`. No manual BDF script, no extra reboot and no `mainline/install.sh` are
+>   required for the ack — just verify.
+> * **Previous builds (pre-v1.1, e.g. `r0-106ddcc`): manual.** Run `tools/wifi-bdf-fix.sh` on the
+>   mainline side and reboot, and install the ack service with `mainline/install.sh` if it is not
+>   already in the overlay.
+> Commands and verification: [First-boot WiFi and handoff ack: two methods](#first-boot-wifi-and-handoff-ack-two-methods).
 
-## Verified on `AAP321NK_R_3.0` (2026-12-21)
+## Verified on `AAP321NK_R_3.0` (2026-12-31: Release v1.1 / `r0-ee41c9d`)
 
-* **Kernel / userspace**: mainline OpenWrt arm64 **Linux 6.18.52** (`r0-106ddcc`), machine
-  model `Airtel/Nokia AAP321NK`; both CPUs online (`cpus: 0-1`).
+* **Kernel / userspace**: mainline OpenWrt arm64 **Linux 6.18.52** (`r0-ee41c9d`, Release `v1.1`),
+  machine model `Airtel/Nokia AAP321NK`; both CPUs online (`cpus: 0-1`). Earlier builds down to
+  `r0-106ddcc` were verified with the same handoff layout on 2026-12-21.
 * **Root / persistence**: squashfs on the target slot + UBIFS `rootfs_data` as the persistent
   overlay (`mount_root: switching to ubifs overlay`); files survive cold power cycles.
+* **First-boot WiFi BDF and ack**: on Release `v1.1`, `S09aap321nk-wifi-bdf` installed both vendor
+  `board.bin` files from Stock's read-only `wifi_fw` volume before the radios probed, both
+  `board-2.bin` files were removed, and `S00handoff-ack` bumped `/configs/handoff.ack` on the first
+  mainline boot — no manual `wifi-bdf-fix.sh` run, extra reboot, or `mainline/install.sh` needed.
 * **Services**: `tun` module loaded with `/dev/net/tun`; Tailscale runs in kernel-TUN mode (it
   stays logged out until the unit's WAN/ODCPE identity is configured, which is per-unit and not
   part of this repo); LuCI listening on HTTP/HTTPS; LAN and both Wi-Fi radios up.
@@ -196,8 +208,11 @@ monitor-boot service to switch the calling core to AArch64 and jump into mainlin
    keeper, packs `/etc/rc.local`, `/etc/crontabs/root` and `/etc/config/luci` into
    `/configs/sysupgrade.tgz` (`mtd15`), appends **`maxcpus=1`** to stock U-Boot `bootargs`
    (original saved to `/configs/bootargs.orig`), and creates `/configs/handoff.off` (disarmed).
-3. **Mainline side** — `mainline/install.sh` installs `/etc/init.d/handoff-ack` (`S00`) into the
-   mainline overlay. Every mainline boot increments `/configs/handoff.ack` in `mtd15`.
+3. **Mainline side** — on **Release v1.1 and later** (`r0-ee41c9d`+),
+   `/etc/init.d/handoff-ack` (`S00`) is baked into the image, so every mainline boot increments
+   `/configs/handoff.ack` in `mtd15` with no extra step. On **previous builds**, run
+   `mainline/install.sh` once in mainline to install the same service into the overlay. See
+   [First-boot WiFi and handoff ack: two methods](#first-boot-wifi-and-handoff-ack-two-methods).
 4. **Arming** — `rm /configs/handoff.off` removes the disarm flag; the next cold boot will fire.
 
 ### 1. Signed stock boot (about 60 s)
@@ -292,20 +307,69 @@ Mainline OpenWrt builds for upgrades:
 upgrade, repeat the [mandatory preflight](#mandatory-preflight-before-any-update-or-upgrade) and
 **never overwrite `mtd19` (Stock OS)**.
 
-#### WiFi BDF fix after first boot
+#### First-boot WiFi and handoff ack: two methods
 
-After the **first boot** into mainline OpenWrt from a
-[May-be-a-Human/Nokia-AAP321NK](https://github.com/May-be-a-Human/Nokia-AAP321NK) build, fix the
-router's WiFi by running the BDF fix on the mainline side and rebooting:
+Choose the method matching the
+[May-be-a-Human/Nokia-AAP321NK](https://github.com/May-be-a-Human/Nokia-AAP321NK) build flashed
+into slot A (`mtd18`). Both methods only read Stock OS (`mtd19`); **never write `mtd19`.**
+
+##### Method A — Release v1.1 and later (`r0-ee41c9d`+): automatic, verify only
+
+No manual copy and no extra reboot are needed:
+
+* `S09aap321nk-wifi-bdf` runs before `S10boot`/`kmodloader` loads `ath11k_ahb`. It mounts Stock
+  OS's `wifi_fw` volume read-only, stages both vendor BDFs, verifies their MD5s, and commits them
+  as `board.bin` in `/lib/firmware/ath11k/{IPQ5018,QCN6122}/hw1.0/`, then removes the generic
+  `board-2.bin` files.
+* `S00handoff-ack` is baked into the image and increments `/configs/handoff.ack` automatically.
+  `mainline/install.sh` is **not** required for the ack; it remains optional only for installing
+  or refreshing a per-unit `identity/odcpe.conf`.
+
+After the first mainline boot, verify:
 
 ```sh
+UNIT=root@<unit-ip>                    # mainline OpenWrt address
+ssh "$UNIT" 'dmesg | grep -E "handoff-ack|aap321nk-wifi-bdf|aap321nk-wifi-init"'
+ssh "$UNIT" 'ls -l /etc/aap321nk-wifi-bdf.done /etc/aap321nk-wifi-defaults-done'
+ssh "$UNIT" 'ls -l /lib/firmware/ath11k/IPQ5018/hw1.0/board.bin \
+  /lib/firmware/ath11k/QCN6122/hw1.0/board.bin'
+ssh "$UNIT" 'ls /lib/firmware/ath11k/IPQ5018/hw1.0/board-2.bin \
+  /lib/firmware/ath11k/QCN6122/hw1.0/board-2.bin 2>&1'
+ssh "$UNIT" 'iwinfo phy0-ap0 info | grep -E "ESSID|Mode|Tx-Power"; \
+  iwinfo phy1-ap0 info | grep -E "ESSID|Mode|Tx-Power"'
+```
+
+Expected: dmesg shows `handoff-ack: bumped to <n>` and `aap321nk-wifi-bdf: vendor BDFs
+installed`; both `.done` markers exist; **both** `board.bin` files exist and **both**
+`board-2.bin` paths report `No such file or directory`; both radios are up with the image's
+first-boot wireless defaults (2.4 GHz `HE20`, configured 25 dBm; 5 GHz `HE80`, configured
+30 dBm). Confirm the vendor BDF is active from the `board.bin` files and absent `board-2.bin`, not
+from the 2.4 GHz dBm number alone. A healthy first boot also has no `/etc/aap321nk-wifi-rebooted`
+marker. If `wifi_fw` is missing/damaged or staging fails, the script leaves the generic
+`board-2.bin` in place, does not write the marker, logs the reason, and retries on the next boot;
+the unit still boots with weaker generic WiFi limits.
+
+##### Method B — Previous builds (pre-v1.1, e.g. `r0-106ddcc`): manual
+
+Images built before Release v1.1 do not contain the automatic BDF installer and may lack the
+baked-in ack writer. On the mainline side:
+
+```sh
+# 1) handoff ack writer — only if /etc/init.d/handoff-ack is not already present
+#    (use the mainline endpoint for $UNIT if it differs from the stock address)
+scp -O -r mainline "$UNIT":/tmp/
+ssh "$UNIT" 'sh /tmp/mainline/install.sh /tmp'
+#   -> handoff-ack: bumped to 1 ;  handoff.ack = 1
+
+# 2) WiFi BDF fix — manual copy from Stock's wifi_fw, then reboot
 UNIT=root@<unit-ip>                    # mainline OpenWrt address
 scp -O tools/wifi-bdf-fix.sh "$UNIT":/tmp/
 ssh "$UNIT" 'sh /tmp/wifi-bdf-fix.sh'  # restores vendor board files from stock wifi_fw
 ssh "$UNIT" 'reboot'                   # required: board files load at radio probe
 ```
 
-If either radio is disabled on a fresh image, enable both first in LuCI or with `uci`:
+If either radio is disabled on a fresh previous-build image, enable both first in LuCI or with
+`uci`:
 
 ```sh
 ssh "$UNIT" 'uci set wireless.radio0.disabled=0; uci set wireless.default_radio0.disabled=0;
@@ -314,8 +378,11 @@ uci commit wireless; wifi reload'
 ```
 
 Do not skip the reboot; `wifi reload` alone is not enough. After reboot, verify
-`iwinfo phy0-ap0 info` and `iwinfo phy1-ap0 info` both report **30 dBm**. Full details,
-rollback, and 160 MHz notes: **[docs/WIFI-POWER-FIX.md](docs/WIFI-POWER-FIX.md)**.
+`iwinfo phy0-ap0 info` and `iwinfo phy1-ap0 info` report the full configured/vendor TX power
+(**30 dBm** capability; the generic upstream BDF clamped 5 GHz to 22 dBm and 2.4 GHz to
+27 dBm). Full manual details, rollback, and 160 MHz notes:
+**[docs/WIFI-POWER-FIX.md](docs/WIFI-POWER-FIX.md)**. On Release v1.1+, this manual script is a
+fallback only.
 
 ### What is written where
 
@@ -344,7 +411,7 @@ Requirements, step-by-step install, and the arming procedure: **[INSTALL.md](INS
 | `payload/` | the ARM asm payload, the exit stub, and the spliced `pty_owrt2.ko` vehicle |
 | `stock/` | run-on-the-unit: `install.sh`, `fire-once.sh`, `verify.sh`, `uninstall.sh`, `handoff.sh` (the hook), `rootkeep.sh` |
 | `mainline/` | the arm64 half: `handoff-ack` (S00 ack writer) + `install.sh` |
-| `tools/` | `extract-kernel.py` (UBI kernel volume → arm64 Image), `splice-pty.py`, `build.sh` (builds `idu_tool` + `idu_guard`), `make-dtb.sh`, `console.py`, `wifi-bdf-fix.sh` (restores full WiFi TX power — see `docs/WIFI-POWER-FIX.md`) |
+| `tools/` | `extract-kernel.py` (UBI kernel volume → arm64 Image), `splice-pty.py`, `build.sh` (builds `idu_tool` + `idu_guard`), `make-dtb.sh`, `console.py`, `wifi-bdf-fix.sh` (manual WiFi BDF fallback for previous builds — Release v1.1+ installs vendor BDFs automatically; see `docs/WIFI-POWER-FIX.md`) |
 | `docs/` | `OVERVIEW.md`, `TAKEOVER.md`, `DESIGN.md`, `FLASH-MAP.md`, `PROVENANCE.md`, `RECOVERY.md`, `WIFI-POWER-FIX.md`, `INSTALL-slotA.md` |
 
 ## Safety
