@@ -10,8 +10,9 @@
 #   The image ships the GENERIC upstream ath11k board files (board-2.bin/board.bin from the
 #   ath11k-firmware package). A board file carries the radio's per-rate power and antenna
 #   limits, and the generic one clamps this board's 5 GHz to 22 dBm. The vendor's own board
-#   files are still on the unit, in the STOCK firmware's "wifi_fw" UBI volume on the other
-#   slot, and they allow the full 30 dBm.
+#   files are still on the unit, in the STOCK firmware's "wifi_fw" UBI volume on mtd19
+#   (Stock OS, slot B), and they allow the full 30 dBm. This script only reads mtd19; it never
+#   writes either mtd18 (mainline) or mtd19 (stock).
 #
 #   Stock selects them by name, not by board id (both radios report board_id 0xff):
 #     IPQ5018/bdwlan.b24  -> 2.4 GHz        qcn6122/bdwlan.b60 -> 5 GHz
@@ -37,11 +38,6 @@ say()  { echo "$*"; }
 ok()   { echo "  [ok]   $*"; }
 warn() { echo "  [WARN] $*"; }
 die()  { echo; echo "ABORT: $*"; cleanup; exit 1; }
-
-# mtd number of the partition with this exact name ("cfg", "rootfs", ...)
-mtd_by_name() {
-	awk -F'"' -v n="$1" '$2==n {sub("mtd","",$1); sub(":.*","",$1); print $1; exit}' /proc/mtd
-}
 
 # ubi device number already holding this mtd, if any
 ubi_of_mtd() {
@@ -69,38 +65,37 @@ echo
 [ -d "$FWROOT" ] || die "no $FWROOT - is this really the mainline OpenWrt side?"
 
 # ---- 1. locate and mount the stock firmware's wifi_fw volume -------------------
-echo "1) looking for the vendor 'wifi_fw' volume (stock slot)"
+# AAP321NK_R_3.0: mtd19 is always Stock OS (slot B).  On mainline its fixed DTB label is
+# rootfs_1.  Select by MTD number and geometry, never by the rootfs label alone.
+echo "1) looking for the vendor 'wifi_fw' volume on mtd19 (Stock OS, slot B)"
+M=19
+[ -r /sys/class/mtd/mtd$M/offset ] || die "mtd19 not found - is this an AAP321NK_R_3.0?"
+off=$(cat /sys/class/mtd/mtd$M/offset 2>/dev/null || true)
+size=$(cat /sys/class/mtd/mtd$M/size 2>/dev/null || true)
+esz=$(cat /sys/class/mtd/mtd$M/erasesize 2>/dev/null || true)
+off=${off:-0x0}; size=${size:-0x0}; esz=${esz:-0x0}
+[ "$((off))" -eq "$((0x0b9c0000))" ] && [ "$((size))" -eq "$((0x06400000))" ] && \
+	[ "$((esz))" -eq "$((0x20000))" ] || die "mtd19 geometry mismatch
+       expected offset=0xb9c0000 size=0x6400000 erasesize=0x20000
+       got offset=$off size=$size erasesize=$esz - refusing to attach"
 D=""
-for part in rootfs rootfs_1; do
-	M=$(mtd_by_name "$part")
-	[ -n "$M" ] || continue
-	if D=$(ubi_of_mtd "$M"); then
-		say "   mtd$M ($part) is already attached as ubi$D"
-	else
-		D=$(ubiattach -m "$M" 2>/dev/null | sed -n 's/.*UBI device number \([0-9]*\).*/\1/p')
-		if [ -z "$D" ]; then
-			say "   mtd$M ($part): not a UBI slot, skipping"
-			continue
-		fi
-		ATTACHED=1
-		say "   mtd$M ($part) -> ubi$D"
-	fi
-	V=""
-	for v in /sys/class/ubi/ubi${D}_*; do
-		[ -r "$v/name" ] || continue
-		[ "$(cat "$v/name")" = "wifi_fw" ] && { V=${v##*_}; break; }
-	done
-	if [ -n "$V" ]; then
-		say "   found volume 'wifi_fw' = ubi${D}_${V}"
-		break
-	fi
-	say "   no wifi_fw on ubi$D"
-	[ "$ATTACHED" = 1 ] && { ubidetach -d "$D" 2>/dev/null; ATTACHED=0; }
-	D=""
+if D=$(ubi_of_mtd "$M"); then
+	say "   mtd$M is already attached as ubi$D (using it read-only)"
+else
+	D=$(ubiattach -m "$M" 2>/dev/null | sed -n 's/.*UBI device number \([0-9]*\).*/\1/p')
+	[ -n "$D" ] || die "could not attach mtd19 (Stock OS) as UBI"
+	ATTACHED=1
+	say "   mtd$M -> ubi$D (attached read-only; will detach on exit)"
+fi
+V=""
+for v in /sys/class/ubi/ubi${D}_*; do
+	[ -r "$v/name" ] || continue
+	[ "$(cat "$v/name")" = "wifi_fw" ] && { V=${v##*_}; break; }
 done
 
-[ -n "$D" ] || die "no 'wifi_fw' volume found. Has the stock firmware been overwritten?
+[ -n "$V" ] || die "no 'wifi_fw' volume found on mtd19. Has the stock firmware been overwritten?
        (Without it, the vendor board files cannot be recovered from this unit.)"
+say "   found volume 'wifi_fw' = ubi${D}_${V}"
 
 mkdir -p "$MP"
 # static volume -> ubiblock+squashfs; fall back to ubifs for a dynamic volume

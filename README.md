@@ -10,6 +10,7 @@
 > - 🟦 **`mtd18` = Custom/mainline OpenWrt SNAPSHOT 2x.x** (verified Linux `6.18.52`, `aarch64`), inactive **slot A**. Stock `/proc/mtd` names it `rootfs_1`; the mainline DTB names it `rootfs`. The hand-off boots this slot with `ubi.mtd=rootfs`.
 > - ⛔ **Before every update/upgrade:** verify the partition **names, MTD numbers, labels, and sizes/space**; if you cannot confirm them **100%**, **pause/abort** before writing. **STRICTLY DO NOT OVERWRITE `mtd19` (Stock OS: Nokia/Airtel/OpenWrt SNAPSHOT 19.x) while upgrading.** Available mainline OpenWrt builds: [May-be-a-Human/Nokia-AAP321NK](https://github.com/May-be-a-Human/Nokia-AAP321NK).
 > - 🛟 **Already overwritten `mtd19` (Stock OS) or stuck in a bootloop?** Stop all partition writes and follow the dedicated recovery method: **[May-be-a-Human/AAP321NK-R3.0-Recovery](https://github.com/May-be-a-Human/AAP321NK-R3.0-Recovery)**.
+> - 🛠 **Flashing OpenWrt:** flash the matching factory image into **`mtd18` (slot A) only** using the **[`AAP321NK_R_3.0` flash runbook](docs/INSTALL-slotA.md#1--flash-openwrt-into-slot-a-mtd18-only)**. Never flash `/dev/mtd19` (Stock OS), and never flash from mainline `sysupgrade`.
 > - 📶 **After first boot into mainline OpenWrt from a [May-be-a-Human/Nokia-AAP321NK](https://github.com/May-be-a-Human/Nokia-AAP321NK) build:** enable both radios if needed, then run the **WiFi BDF fix** (`tools/wifi-bdf-fix.sh`) on the mainline side and reboot to restore the router's WiFi board files and full TX power. See [WiFi BDF fix](#wifi-bdf-fix-after-first-boot) and [docs/WIFI-POWER-FIX.md](docs/WIFI-POWER-FIX.md).
 >
 > **Scope:** this README covers only `AAP321NK_R_3.0`: **`mtd19` is always Stock OS and `mtd18` is the mainline OpenWrt slot.** If `/proc/mtd` does not match the table below, stop and do not write anything. Full table below in [Partition layout and labels](#partition-layout-and-labels); mandatory update/upgrade checks are in [Mandatory preflight before any update or upgrade](#mandatory-preflight-before-any-update-or-upgrade).
@@ -69,7 +70,7 @@ sizes, and raw NAND offsets are fixed**:
 | MTD | Size / NAND offset | Stock `/proc/mtd` label (active B) | Mainline DTB label | Actual content on `AAP321NK_R_3.0` | Role in this flow |
 |---:|---|---|---|---|---|
 | **18** | **100 MiB** (`0x06400000`) @ `0x055C0000` | `rootfs_1` | **`rootfs`** (`ubi.mtd=rootfs`) | 🟦 **Custom / mainline OpenWrt SNAPSHOT 2x.x** — UBI `kernel`, squashfs `rootfs`, UBIFS `rootfs_data`; verified arm64 Linux `6.18.52` | **Hand-off boot target (slot A).** Flashed separately with the OpenWrt factory image before installing the hand-off. |
-| **19** | **100 MiB** (`0x06400000`) @ `0x0B9C0000` | **`rootfs`** | `rootfs_1` (`ubi.mtd=rootfs_1`) | 🟧 **Stock OS** — Nokia/Airtel vendor **OpenWrt SNAPSHOT 19.x** (`19.07-SNAPSHOT`, Linux `5.4.213`, `armv7l`); UBI `kernel`, `wifi_fw`, `bt_fw`, `ubi_rootfs`, `rootfs_data` | **Active stock slot B.** Signed boot chain boots it first on every cold power cycle; **never written by this kit** — untouched rollback path. |
+| **19** | **100 MiB** (`0x06400000`) @ `0x0B9C0000` | **`rootfs`** | `rootfs_1` (not selected on `AAP321NK_R_3.0`) | 🟧 **Stock OS** — Nokia/Airtel vendor **OpenWrt SNAPSHOT 19.x** (`19.07-SNAPSHOT`, Linux `5.4.213`, `armv7l`); UBI `kernel`, `wifi_fw`, `bt_fw`, `ubi_rootfs`, `rootfs_data` | **Active stock slot B.** Signed boot chain boots it first on every cold power cycle; **never written by this kit** — untouched rollback path. |
 | **15** | 32 MiB (`0x02000000`) @ `0x01540000` | `cfg` | `cfg` | Shared UBI state: `/configs/sysupgrade.tgz`, `rootkeep.sh` / `rootkeep.pw` (0600), `handoff.off`, `handoff.fired`, `handoff.ack`, `handoff.ack_seen`, `handoff.log`, optional `odcpe.conf` | Written by `stock/install.sh`, the stock hook, and mainline `handoff-ack`; shared by both sides and survives rootfs reflashes. |
 | **22** | 170.75 MiB (`0x0AAC0000`) @ `0x149C0000` | `user_data` | `user_data` | UBI volume mounted `/opt`: `/opt/iduhandoff/{handoff.sh, idu_guard, idu_tool, owrt_Image, owrt_mem.dtb, desc_blob.bin, pty_owrt2.ko, slot}` | Installed once by `stock/install.sh`; read by the stock hook. Not touched by a hand-off fire. |
 | 10 | 1.25 MiB (`0x00140000`) | `0:APPSBLENV` | `0:APPSBLENV` | Stock U-Boot environment; `bootargs` gains the single appended word **`maxcpus=1`**, original saved at `/configs/bootargs.orig` | Written once by `stock/install.sh`; **no `ubi.mtd=` token is added to stock `bootargs`**. |
@@ -82,9 +83,8 @@ ssh "$UNIT" 'grep -E "mtd(18|19):" /proc/mtd'
 # after hand-off, mainline running:  mtd18 ... "rootfs"     mtd19 ... "rootfs_1"
 ```
 
-Both views describe the **same physical partitions**. Select by **MTD number and active slot**,
-never by the stock label alone. The DTB's `/chosen/bootargs` token is what the hand-off kernel
-follows:
+Both views describe the **same physical partitions**. Select by **MTD number**, never by the
+`rootfs` label alone. The DTB's `/chosen/bootargs` token is what the hand-off kernel follows:
 
 | Board | Active stock slot | Mainline OpenWrt slot | DTB | Installer argument | DTB bootarg token |
 |---|---|---|---|---|---|
@@ -185,10 +185,11 @@ monitor-boot service to switch the calling core to AArch64 and jump into mainlin
 
 ### 0. Setup (done once, before the cold boot)
 
-1. **Slot A (`mtd18`)** — while stock is running from slot B, the OpenWrt factory image is
-   flashed separately into the inactive slot A (`mtd18`) and verified to contain UBI volumes
-   `kernel`, `rootfs`, `rootfs_data`. `AAP321NK_R_3.0` stock stays in slot B (`mtd19`) and is
-   never touched.
+1. **Slot A (`mtd18`)** — while stock is running from slot B, the matching OpenWrt factory image
+   is flashed separately into the inactive slot A (`mtd18`) following
+   [`docs/INSTALL-slotA.md` §1](docs/INSTALL-slotA.md#1--flash-openwrt-into-slot-a-mtd18-only), and
+   verified to contain UBI volumes `kernel`, `rootfs`, `rootfs_data`. `AAP321NK_R_3.0` stock
+   stays in slot B (`mtd19`) and is never touched.
 2. **Stock side** — `stock/install.sh /tmp A` copies the kit to `/opt/iduhandoff` (`mtd22`),
    selects `kit/owrt_mem.slotA.dtb` (`ubi.mtd=rootfs`) and copies it to
    `/opt/iduhandoff/owrt_mem.dtb`, records `A` in `/opt/iduhandoff/slot`, installs the stock root

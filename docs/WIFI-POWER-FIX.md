@@ -37,8 +37,9 @@ ssh "$UNIT" 'uci set wireless.radio1.disabled=0; uci set wireless.default_radio1
 ## 2. Apply the fix
 
 The vendor's proper board files are still on your unit, inside the **stock firmware's `wifi_fw`
-volume on the other slot**. The script pulls them from there and installs them — it does not
-download anything, and it does not need the internet.
+volume on `mtd19` (Stock OS, slot B)**. The script only reads that stock volume and installs the
+board files on the mainline side; it never writes `mtd19` or `mtd18`. It does not download
+anything, and it does not need the internet.
 
 ```sh
 UNIT=root@<unit-ip>
